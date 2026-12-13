@@ -1,2 +1,2 @@
 # Pesquisaoffline
-Aplicativo de pesquisa eleitoral offline em campo
+Aplicativo de pesquisa eleitoral em campo
