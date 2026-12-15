@@ -1,6 +1,6 @@
 'use strict';
 /* ===== CONFIGURAÇÃO INICIAL (pode editar antes de publicar) ===== */
-const CONFIG = { PIN_ACESSO: '1234', PIN_ADMIN: '9999', CIDADE: 'Lagarto' };
+const CONFIG = { PIN_ACESSO: '0607', PIN_ADMIN: '8109', CIDADE: 'Lagarto' };
 /* ================================================================ */
 
 const FAIXAS_IDADE = ['16-24', '25-34', '35-44', '45-59', '60 ou mais'];
