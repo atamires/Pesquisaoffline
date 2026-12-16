@@ -1,3 +1,4 @@
+
 name: Gerar APK Android
 
 on:
@@ -35,6 +36,7 @@ jobs:
 
       - name: Sincronizar Capacitor
         run: npx cap sync android
+
       - name: Adicionar permissões de GPS e microfone
         run: |
           python3 - <<'PY'
@@ -45,11 +47,13 @@ jobs:
           permissions = '''    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
           '''
           if "android.permission.ACCESS_COARSE_LOCATION" not in s:
               s = s.replace(marker, permissions + marker, 1)
           p.write_text(s)
           PY
+
       - name: Gerar APK
         working-directory: android
         run: |
@@ -61,3 +65,4 @@ jobs:
         with:
           name: Pesquise-Offline-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          
