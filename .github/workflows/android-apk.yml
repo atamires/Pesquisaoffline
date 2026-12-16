@@ -2,7 +2,7 @@
 
 name: Gerar APK Android
 
-on:
+"on":
   workflow_dispatch:
 
 jobs:
