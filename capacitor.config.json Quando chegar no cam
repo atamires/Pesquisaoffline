@@ -1,0 +1,6 @@
+{
+  "appId": "com.pesquiseoffline.app",
+  "appName": "Pesquise Offline",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
