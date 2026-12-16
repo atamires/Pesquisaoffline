@@ -35,7 +35,21 @@ jobs:
 
       - name: Sincronizar Capacitor
         run: npx cap sync android
-
+      - name: Adicionar permissões de GPS e microfone
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          marker = '    <application'
+          permissions = '''    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+          '''
+          if "android.permission.ACCESS_COARSE_LOCATION" not in s:
+              s = s.replace(marker, permissions + marker, 1)
+          p.write_text(s)
+          PY
       - name: Gerar APK
         working-directory: android
         run: |
