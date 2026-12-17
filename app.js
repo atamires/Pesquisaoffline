@@ -133,108 +133,29 @@ async function vHome() {
 }
 function vEscolher() {
   return `${topBar('Escolha a pesquisa')}${S.cfg.pesquisas.map(p => `<div class="card"><h3>${esc(p.titulo)}</h3><button class="btn" data-act="startIv" data-id="${p.id}">Aplicar esta pesquisa</button></div>`).join('')}${backBtn()}`;
+  /* --- Entrevista --- */
+function newIv(p) {
+  return {
+    id: uid(), pesquisaId: p.id, pesquisaTitulo: p.titulo,
+    pesquisador: S.nome, inicio: new Date().toISOString(),
+    idx: 0, steps: p.perguntas, sel: {}, outro: {}, perfil: {},
+    gps: null, gpsErr: '', gpsBusy: false,
+    rec: null, stream: null, chunks: [], pend: [], chunkN: 0,
+    mime: 'audio/webm', recState: 'parado', recStart: 0,
+    recAcc: 0, recErr: '', pausas: 0
+  };
 }
-
-/* --- GPS --- */
-function gpsMsg(e) {
-  if (e && e.code === 1) return 'Permissão de localização negada. Ative o GPS/localização para este app nas configurações do celular.';
-  if (e && e.code === 3) return 'Demorou demais para achar o GPS. Vá para um lugar aberto e tente de novo.';
-  return 'Não foi possível obter a localização.';
-}
-function gpsHtml(iv) {
-  if (iv.gpsBusy) return '📍 Buscando localização por GPS...';
-  if (iv.gps) {
-    const g = iv.gps;
-    return `📍 <b>${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}</b> (±${Math.round(g.acc)} m) · <a href="https://www.google.com/maps?q=${g.lat},${g.lng}" target="_blank" rel="noopener">ver no mapa (precisa de internet)</a>`;
-  }
-  return `📍 <span class="err">${esc(iv.gpsErr || 'Localização ainda não obtida.')}</span> <button class="mini" data-act="gpsRetry">Tentar de novo</button>`;
-}
-function setGpsBox() { document.querySelectorAll('#gpsbox,#gpsbox2').forEach(el => { if (S.iv) el.innerHTML = gpsHtml(S.iv); }); }
-function getGps() {
-  const iv = S.iv; if (!iv) return;
-  iv.gpsErr = ''; iv.gpsBusy = true; setGpsBox();
-  if (!navigator.geolocation) { iv.gpsErr = 'Este aparelho não oferece GPS no navegador.'; iv.gpsBusy = false; setGpsBox(); return; }
-  navigator.geolocation.getCurrentPosition(
-    p => { iv.gps = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, ts: new Date().toISOString() }; iv.gpsBusy = false; setGpsBox(); },
-    e => { iv.gpsErr = gpsMsg(e); iv.gpsBusy = false; setGpsBox(); },
-    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-  );
-}
-
-/* --- Gravação --- */
-function recElapsed() { const iv = S.iv; return iv.recAcc + (iv.recState === 'gravando' ? Date.now() - iv.recStart : 0); }
-const extFor = mime => (/mp4/.test(mime || '') ? 'm4a' : /ogg/.test(mime || '') ? 'ogg' : 'webm');
-async function startRec() {
+function vPerfil() {
   const iv = S.iv;
-  try {
-    if (!window.MediaRecorder || !navigator.mediaDevices) throw new Error('Este navegador não grava áudio.');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
-    iv.mime = rec.mimeType || mime || 'audio/webm';
-    rec.ondataavailable = e => {
-      if (!e.data || !e.data.size) return;
-      iv.chunks.push(e.data);
-      iv.pend.push(put('chunks', { k: iv.id + ':' + String(iv.chunkN).padStart(5, '0'), id: iv.id, n: iv.chunkN++, blob: e.data, mime: iv.mime, t: Date.now() }).catch(() => { }));
-    };
-    rec.start(5000);
-    iv.rec = rec; iv.stream = stream; iv.recState = 'gravando'; iv.recStart = Date.now(); iv.recErr = '';
-  } catch (e) {
-    iv.recState = 'erro'; iv.recErr = e && e.message ? e.message : 'Permissão de microfone negada.';
-  }
-}
-function stopRec() {
-  const iv = S.iv;
-  return new Promise(res => {
-    if (!iv.rec) { res(null); return; }
-    const r = iv.rec;
-    const done = async () => {
-      try { iv.stream && iv.stream.getTracks().forEach(t => t.stop()); } catch (e) { }
-      await Promise.all(iv.pend);
-      iv.recState = 'parado';
-      res(iv.chunks.length ? new Blob(iv.chunks, { type: iv.mime || 'audio/webm' }) : null);
-    };
-    if (r.state === 'inactive') { done(); return; }
-    r.onstop = done;
-    try { r.stop(); } catch (e) { done(); }
-  });
-}
-async function clearChunks(id) {
-  const all = await getAll('chunks');
-  for (const c of all) if (c.id === id) await del('chunks', c.k);
-}
-async function recoverOrphans() {
-  const ch = await getAll('chunks'); if (!ch.length) return;
-  const by = {};
-  ch.forEach(c => (by[c.id] = by[c.id] || []).push(c));
-  for (const id in by) {
-    const arr = by[id].sort((a, b) => a.n - b.n);
-    const mime = arr[0].mime || 'audio/webm';
-    if (!(await getOne('entrevistas', id))) {
-      await put('audios', { id, blob: new Blob(arr.map(c => c.blob), { type: mime }), mime });
-      await put('entrevistas', { id, pesquisaId: '', pesquisaTitulo: '(entrevista interrompida)', pesquisador: S.nome || '', inicio: new Date(arr[0].t || Date.now()).toISOString(), fim: null, status: 'interrompida', gps: null, perfil: {}, respostas: {}, temAudio: true, audioExt: extFor(mime), pausas: 0, exportada: false });
-    }
-    for (const c of arr) await del('chunks', c.k);
-  }
-}
-async function wake() { try { if ('wakeLock' in navigator) S.wl = await navigator.wakeLock.request('screen'); } catch (e) { } }
-function unwake() { try { S.wl && S.wl.release(); } catch (e) { } S.wl = null; }
-
-/* --- Entrevista --- */
-function buildSteps(p) {
-  const tri = p.perguntas.filter(q => q.encerraSe);
-  const resto = p.perguntas.filter(q => !q.encerraSe);
-  const perfil = [
-    { id: '_idade', perfil: 'idade', texto: 'Qual a sua faixa de idade?', opcoes: FAIXAS_IDADE, obrigatoria: true },
-    { id: '_genero', perfil: 'genero', texto: 'Qual o seu gênero?', opcoes: GENEROS, obrigatoria: true },
-    { id: '_bairro', perfil: 'bairro', texto: 'Em qual bairro você mora?', opcoes: [...S.cfg.bairros, OUTRO], obrigatoria: true }
-  ];
-  return [...tri, ...perfil, ...resto];
-}
-function startIv(id) {
-  const p = S.cfg.pesquisas.find(x => x.id === id); if (!p) return;
-  S.iv = { id: uid(), pesquisaId: p.id, pesquisaTitulo: p.titulo, steps: buildSteps(p), idx: 0, sel: {}, outro: {}, inicio: new Date().toISOString(), gps: null, gpsErr: '', gpsBusy: false, recState: 'parado', recAcc: 0, recStart: 0, pausas: 0, chunks: [], pend: [], chunkN: 0, mime: '', begun: false };
-  go('ivstart'); getGps();
+  return `${topBar('Perfil do entrevistado')}<div class="card">
+  <h3>Informações do entrevistado</h3>
+  <label>Faixa etária<select id="idade"><option value="">Selecione</option>${FAIXAS_IDADE.map(x => `<option>${x}</option>`).join('')}</select></label>
+  <label>Gênero<select id="genero"><option value="">Selecione</option>${GENEROS.map(x => `<option>${x}</option>`).join('')}</select></label>
+  <label>Bairro<select id="bairro"><option value="">Selecione</option>${S.cfg.bairros.map(x => `<option>${esc(x)}</option>`).join('')}<option>${OUTRO}</option></select></label>
+  <label id="bairroOutroBox" style="display:none">Qual bairro?<input id="bairroOutro"></label>
+  <button class="btn" data-act="perfilNext">Continuar</button>
+  <button class="btn ghost" data-act="cancelIv">Cancelar entrevista</button>
+  <p class="err">${esc(S.msg)}</p></div>`;
 }
 function vIvStart() {
   const iv = S.iv;
@@ -259,108 +180,69 @@ function vIvStep() {
   const outro = sel === OUTRO ? `<input id="outro" placeholder="Digite aqui" value="${esc(iv.outro[q.id] || '')}">` : '';
   return `${ivBar()}<div class="card"><div class="prog">Pergunta ${iv.idx + 1} de ${iv.steps.length}${q.obrigatoria ? '' : ' · opcional'}</div>
   <h2>${esc(q.texto)}</h2>${ops}${outro}
-  <div class="nav">${iv.idx > 0 ? '<button class="btn sec" data-act="prev">Voltar</button>' : '<span></span>'}<button class="btn" data-act="next">${last ? 'Finalizar entrevista' : 'Próxima'}</button></div></div>
-  <button class="btn ghost" data-act="cancelIv">Cancelar entrevista</button>`;
+  <div class="nav">${iv.idx > 0 ? '<button class="btn sec" data-act="prev">Voltar</button>' : '<span></span>'}<button class="btn" data-act="next">${last ? 'Finalizar entrevista' : 'Próxima pergunta →'}</button></div>
+  <p class="err">${esc(S.msg)}</p></div>`;
 }
-async function finishIv(status) {
+function vFim() {
   const iv = S.iv;
-  const blob = await stopRec();
-  unwake();
-  const respostas = {}, perfil = {};
-  iv.steps.forEach(q => {
-    const sel = iv.sel[q.id]; if (sel === undefined) return;
-    const val = sel === OUTRO ? (iv.outro[q.id] || '').trim() : sel;
-    if (q.perfil) perfil[q.perfil] = val; else respostas[q.id] = { pergunta: q.texto, resposta: val };
-  });
-  const rec = { id: iv.id, pesquisaId: iv.pesquisaId, pesquisaTitulo: iv.pesquisaTitulo, pesquisador: S.nome, inicio: iv.inicio, fim: new Date().toISOString(), status, gps: iv.gps, perfil, respostas, temAudio: false, audioExt: '', pausas: iv.pausas, exportada: false };
-  if (status === 'completa' && blob) { await put('audios', { id: iv.id, blob, mime: iv.mime }); rec.temAudio = true; rec.audioExt = extFor(iv.mime); }
-  await put('entrevistas', rec);
-  await clearChunks(iv.id);
-  S.iv = null; S.lastStatus = status; go('ivend');
+  return `${topBar('Entrevista finalizada')}<div class="card center">
+  <h2>Entrevista concluída!</h2><p>As respostas foram registradas neste aparelho.</p>
+  <p>${iv.recState === 'erro' ? '⚠️ A gravação de áudio não foi iniciada.' : '🎙 Gravação de áudio: ' + (iv.temAudio ? 'salva' : 'não disponível')}</p>
+  <button class="btn" data-act="homeFim">Voltar ao início</button></div>`;
 }
-async function vIvEnd() {
-  const pend = (await getAll('entrevistas')).filter(e => !e.exportada).length;
-  const ok = S.lastStatus === 'completa';
-  return `${topBar(ok ? 'Entrevista salva' : 'Pesquisa encerrada')}<div class="card center" style="margin-top:4vh">
-  <h1>${ok ? '✅' : '⛔'}</h1>
-  <p>${ok ? 'A entrevista foi salva neste aparelho.' : 'A pessoa não é eleitora de ' + esc(S.cfg.cidade) + '. A pesquisa foi encerrada e o áudio descartado.'}</p>
-  <p class="mut">${pend} coleta(s) ainda não exportada(s).</p>
-  <button class="btn big" data-act="nova">＋ Nova entrevista</button>${backBtn()}</div>`;
-}
-const STATUS = { completa: ['Completa', 'ok'], encerrada_triagem: ['Encerrada (não eleitor)', 'no'], interrompida: ['Interrompida', 'no'] };
+
+/* --- Lista de entrevistas --- */
 async function vLista() {
-  const l = (await getAll('entrevistas')).filter(e => S.admin || e.pesquisador === S.nome).sort((a, b) => b.inicio.localeCompare(a.inicio));
-  const rows = l.map(e => { const st = STATUS[e.status] || [e.status, '']; return `<div class="list-item"><span class="tag ${st[1]}">${st[0]}</span><span class="tag">${e.exportada ? 'exportada' : 'pendente'}</span><br><b>${esc(e.pesquisaTitulo)}</b><br><span class="mut">${fmtData(e.inicio)} · ${esc(e.pesquisador)}${e.perfil && e.perfil.bairro ? ' · ' + esc(e.perfil.bairro) : ''}</span>${e.temAudio ? `<div id="au-${e.id}"><button class="mini ok" data-act="play" data-id="${e.id}">▶ Ouvir áudio</button></div>` : ''}</div>`; }).join('') || '<p class="mut">Nenhuma coleta ainda.</p>';
-  return `${topBar('Coletas')}<div class="card">${rows}</div>${backBtn(S.admin && S.fromAdmin ? 'admin' : 'home', '← Voltar')}`;
+  const arr = (await getAll('entrevistas')).filter(e => e.pesquisador === S.nome).sort((a, b) => b.inicio.localeCompare(a.inicio));
+  return `${topBar('Minhas coletas')}<div class="card"><h3>${arr.length} entrevista(s)</h3>
+  ${arr.map(e => `<div class="item"><b>${esc(e.pesquisaTitulo)}</b><small>${fmtData(e.inicio)} · ${esc(e.status)}</small>
+  <button class="mini" data-act="verEnt" data-id="${e.id}">Ver detalhes</button></div>`).join('') || '<p class="mut">Nenhuma entrevista ainda.</p>'}
+  </div>${backBtn()}`;
+}
+async function vDetalhe() {
+  const e = await getOne('entrevistas', S.edit);
+  if (!e) return `${topBar('Detalhes')}<div class="card">Entrevista não encontrada.</div>${backBtn('goLista', 'Voltar')}`;
+  const a = await getOne('audios', e.id);
+  return `${topBar('Detalhes da entrevista')}<div class="card">
+  <h3>${esc(e.pesquisaTitulo)}</h3><p>Data: ${fmtData(e.inicio)}</p>
+  <p>Pesquisador: ${esc(e.pesquisador)}</p><p>Status: ${esc(e.status)}</p>
+  <p>Áudio: ${a ? 'Disponível neste aparelho' : 'Não disponível'}</p>
+  ${a ? `<audio controls preload="metadata" src="${URL.createObjectURL(a.blob)}"></audio>` : ''}
+  <button class="btn ghost" data-act="goLista">Voltar</button></div>`;
 }
 
 /* --- Dados / exportação --- */
-function csvEsc(v) { v = v == null ? '' : String(v); return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
-function buildCsv(list) {
-  const perguntas = [...new Set(list.flatMap(e => Object.values(e.respostas || {}).map(r => r.pergunta)))];
-  const head = ['id', 'pesquisa', 'pesquisador', 'inicio', 'fim', 'status', 'latitude', 'longitude', 'precisao_m', 'idade', 'genero', 'bairro', ...perguntas, 'audio'];
-  const rows = list.map(e => {
-    const byQ = {}; Object.values(e.respostas || {}).forEach(r => { byQ[r.pergunta] = r.resposta; });
-    const g = e.gps, p = e.perfil || {};
-    return [e.id, e.pesquisaTitulo, e.pesquisador, e.inicio, e.fim, e.status, g ? g.lat : '', g ? g.lng : '', g ? Math.round(g.acc) : '', p.idade || '', p.genero || '', p.bairro || '', ...perguntas.map(q => (byQ[q] == null ? '' : byQ[q])), e.temAudio ? e.id + '.' + (e.audioExt || 'webm') : ''].map(csvEsc).join(';');
-  });
-  return '\ufeff' + [head.map(csvEsc).join(';'), ...rows].join('\r\n');
+async function vDados() {
+  const arr = await getAll('entrevistas');
+  const aud = await getAll('audios');
+  return `${topBar('Dados / enviar')}<div class="card">
+  <h3>Dados armazenados neste aparelho</h3>
+  <p>Entrevistas: <b>${arr.length}</b></p><p>Áudios: <b>${aud.length}</b></p>
+  <p class="mut">Os dados ficam salvos no aparelho. Exporte uma cópia para guardar em segurança.</p>
+  <button class="btn" data-act="exportJson">Exportar dados (JSON)</button>
+  <button class="btn sec" data-act="exportCsv">Exportar respostas (CSV)</button>
+  <button class="btn sec" data-act="exportZip">Exportar pacote com áudios (ZIP)</button>
+  </div>${backBtn()}`;
 }
-const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = crcT[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
-async function makeZip(files) {
-  const enc = new TextEncoder(), parts = [], central = []; let off = 0, cdSize = 0;
-  for (const f of files) {
-    const data = new Uint8Array(await f.blob.arrayBuffer()), name = enc.encode(f.name), crc = crc32(data);
-    const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
-    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
-    parts.push(lh.buffer, name, data);
-    const ch = new DataView(new ArrayBuffer(46));
-    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true);
-    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
-    central.push(ch.buffer, name); cdSize += 46 + name.length;
-    off += 30 + name.length + data.length;
-  }
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
-  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+function downloadFile(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-async function saveFile(name, blob, share) {
-  if (share && navigator.canShare) {
-    const f = new File([blob], name, { type: blob.type });
-    if (navigator.canShare({ files: [f] })) {
-      try { await navigator.share({ files: [f], title: name }); return true; } catch (e) { if (e && e.name === 'AbortError') return false; }
-    }
-  }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
-  return true;
+async function exportJson() {
+  const entrevistas = await getAll('entrevistas');
+  const audios = await getAll('audios');
+  const safe = audios.map(a => ({ id: a.id, mime: a.mime, audio: a.blob }));
+  downloadFile('pesquise-offline-' + stamp() + '.json', new Blob([JSON.stringify({ entrevistas, audios: safe })], { type: 'application/json' }));
 }
-async function markExported(list) { for (const e of list) { if (!e.exportada) { e.exportada = true; await put('entrevistas', e); } } }
-async function dadosBody() {
-  const l = await getAll('entrevistas');
-  const pend = l.filter(e => !e.exportada).length, aud = l.filter(e => e.temAudio).length;
-  const admin = S.admin ? `
-  <div class="card"><h3>Importar coletas (administrador)</h3><p class="mut">Escolha o arquivo de backup (.json) enviado pelos pesquisadores.</p>
-  <input type="file" accept=".json,application/json" data-change="impBackup"></div>
-  <div class="card"><h3>Configuração das pesquisas</h3><p class="mut">Gere um arquivo com as pesquisas, bairros e tarefas para enviar aos pesquisadores.</p>
-  <button class="btn sec" data-act="expConfig">Exportar configuração</button>
-  <button class="btn danger" data-act="apagarTudo">Apagar todas as coletas deste aparelho</button></div>` : '';
-  return `<div class="card"><h3>Exportar coletas</h3><p class="mut">${l.length} coleta(s) · ${pend} ainda não exportada(s) · ${aud} com áudio</p>
-  <button class="btn" data-act="expCsv">📄 Planilha (CSV)</button>
-  <button class="btn sec" data-act="expBackup">💾 Backup (.json)</button>
-  <button class="btn sec" data-act="expBackupShare">📤 Compartilhar backup (WhatsApp, e-mail...)</button>
-  <button class="btn sec" data-act="expAudios">🎙 Áudios (.zip)</button>
-  <button class="btn sec" data-act="expAudiosShare">📤 Compartilhar áudios</button></div>
-  <div class="card"><h3>Receber configuração</h3><p class="mut">Importe o arquivo de configuração enviado pelo administrador (pesquisas, bairros e tarefas).</p>
-  <input type="file" accept=".json,application/json" data-change="impConfig"></div>${admin}`;
-}
-async function vDados() { return `${topBar('Dados / enviar')}${await dadosBody()}${backBtn()}`; }
-
-/* --- Administrador --- */
-function vAdminPin() {
+async function exportCsv() {
+  const arr = await getAll('entrevistas');
+  const cols = ['id', 'pesquisaTitulo', 'pesquisador', 'inicio', 'fim', 'status', 'perfil', 'respostas', 'gps'];
+  const lines = [cols.join(';')];
+  arr.forEach(e => lines.push(cols.map(k => '"' + String(typeof e[k] === 'object' ? JSON.stringify(e[k] || {}) : e[k] || '').replace(/"/g, '""') + '"').join(';')));
+  downloadFile('respostas-' + stamp() + '.csv', new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+  function vAdminPin() {
   return `${topBar('Administrador')}<div class="card center" style="margin-top:6vh"><p>Digite o PIN do administrador</p>
   <input id="apin" class="big" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
   <button class="btn" data-act="adminOk">Entrar</button><p class="err">${esc(S.msg)}</p>${backBtn()}</div>`;
@@ -494,7 +376,7 @@ const ACTS = {
   async play(d) {
     const a = await getOne('audios', d.id); if (!a) { toast('Áudio não encontrado.'); return; }
     $('#au-' + d.id).innerHTML = `<audio controls autoplay src="${URL.createObjectURL(a.blob)}"></audio>`;
-  },
+      },
   /* exportações */
   async expCsv() {
     const l = await getAll('entrevistas'); if (!l.length) { toast('Nada para exportar.'); return; }
@@ -603,3 +485,5 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installEv = e; if (S.view === 'home') draw(); });
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { }));
 boot();
+    }
+}
